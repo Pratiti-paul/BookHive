@@ -11,12 +11,13 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// =========================================================================
+// Librarian & Admin Seat Management APIs
+// =========================================================================
+
 /**
  * Retrieve seating arrangement for a specific library.
  * GET /api/seats/library/:libraryId
- *
- * @param {string} libraryId
- * @param {Object} [params] - Optional filters { isActive, type }
  */
 export async function getLibrarySeats(libraryId, params = {}) {
   const response = await api.get(`/seats/library/${libraryId}`, { params });
@@ -26,8 +27,6 @@ export async function getLibrarySeats(libraryId, params = {}) {
 /**
  * Create a single seat or batch of seats.
  * POST /api/seats
- *
- * @param {Object} seatData - { libraryId, seatNumber, row, column, type, isActive } or { libraryId, seats: [...] }
  */
 export async function createSeat(seatData) {
   const response = await api.post("/seats", seatData);
@@ -37,9 +36,6 @@ export async function createSeat(seatData) {
 /**
  * Update an existing seat.
  * PUT /api/seats/:id
- *
- * @param {string} seatId
- * @param {Object} updateData - { seatNumber, row, column, type, isActive }
  */
 export async function updateSeat(seatId, updateData) {
   const response = await api.put(`/seats/${seatId}`, updateData);
@@ -50,8 +46,6 @@ export async function updateSeat(seatId, updateData) {
  * Delete a seat.
  * If the seat has historical bookings, the backend will safely deactivate it instead of deleting.
  * DELETE /api/seats/:id
- *
- * @param {string} seatId
  */
 export async function deleteSeat(seatId) {
   const response = await api.delete(`/seats/${seatId}`);
@@ -61,11 +55,57 @@ export async function deleteSeat(seatId) {
 /**
  * Configure a bulk seating grid layout for a library.
  * POST /api/seats/layout
- *
- * @param {Object} layoutData - { libraryId, rows, columns, prefix, type, replaceExisting }
  */
 export async function configureBulkLayout(layoutData) {
   const response = await api.post("/seats/layout", layoutData);
+  return response.data;
+}
+
+// =========================================================================
+// Student Seat Reservation & Booking APIs
+// =========================================================================
+
+/**
+ * Check real-time seat availability for a specific library, date, and time window.
+ * GET /api/seat-bookings/availability?libraryId=...&date=...&startTime=...&endTime=...
+ *
+ * @param {Object} params - { libraryId, date, startTime, endTime }
+ */
+export async function getSeatAvailability(params) {
+  const response = await api.get("/seat-bookings/availability", { params });
+  return response.data;
+}
+
+/**
+ * Student reserves a seat.
+ * POST /api/seat-bookings
+ *
+ * @param {Object} bookingData - { libraryId, seatId, date, startTime, endTime }
+ */
+export async function bookSeat(bookingData) {
+  const response = await api.post("/seat-bookings", bookingData);
+  return response.data;
+}
+
+/**
+ * Student retrieves their personal seat bookings.
+ * GET /api/seat-bookings/my-bookings
+ *
+ * @param {Object} [params] - Optional query filters like status
+ */
+export async function getMySeatBookings(params = {}) {
+  const response = await api.get("/seat-bookings/my-bookings", { params });
+  return response.data;
+}
+
+/**
+ * Student cancels their own seat booking.
+ * PATCH /api/seat-bookings/:id/cancel
+ *
+ * @param {string} bookingId
+ */
+export async function cancelSeatBooking(bookingId) {
+  const response = await api.patch(`/seat-bookings/${bookingId}/cancel`);
   return response.data;
 }
 
@@ -75,5 +115,8 @@ export default {
   updateSeat,
   deleteSeat,
   configureBulkLayout,
+  getSeatAvailability,
+  bookSeat,
+  getMySeatBookings,
+  cancelSeatBooking,
 };
-
