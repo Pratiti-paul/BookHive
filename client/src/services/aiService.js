@@ -33,8 +33,20 @@ export async function sendChatMessage(message, history = []) {
   return response.data;
 }
 
+/**
+ * Fetch personalized or cold-start book recommendations
+ *
+ * @param {Object} [params]
+ * @param {number} [params.limit=6]
+ * @param {string} [params.libraryId]
+ */
+export async function getRecommendations(params = {}) {
+  const response = await api.get("/ai/recommendations", { params });
+  return response.data;
+}
+
 export default {
   getAIStatus,
   sendChatMessage,
+  getRecommendations,
 };
-

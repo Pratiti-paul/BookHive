@@ -1,5 +1,6 @@
 import { checkAIHealth } from "../services/aiService.js";
 import { chatWithBookAssistant } from "../services/bookAssistantService.js";
+import { getStudentRecommendations } from "../services/recommendationService.js";
 
 /**
  * @desc    Get Gemini AI service configuration and readiness status
@@ -49,7 +50,32 @@ export const chatBookAssistant = async (req, res, next) => {
   }
 };
 
+/**
+ * @desc    Get personalized or cold-start book recommendations for the student
+ * @route   GET /api/ai/recommendations
+ * @access  Private (Student)
+ */
+export const getRecommendations = async (req, res, next) => {
+  try {
+    const { limit, libraryId } = req.query;
+
+    const result = await getStudentRecommendations({
+      studentId: req.user._id,
+      libraryId,
+      limit,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   getAIStatus,
   chatBookAssistant,
+  getRecommendations,
 };

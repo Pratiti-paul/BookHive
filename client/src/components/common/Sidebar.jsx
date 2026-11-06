@@ -1,10 +1,10 @@
-import { Armchair, Bell, BookOpen, Bot, Building2, CalendarDays, ChartLine, ChevronLeft, Heart, LayoutDashboard, LibraryBig, LogOut, Settings, Users } from "lucide-react";
+import { Armchair, Bell, BookOpen, Bot, Building2, CalendarDays, ChartLine, ChevronLeft, Heart, LayoutDashboard, LibraryBig, LogOut, Settings, Sparkles, Users } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import useAuth from "../../hooks/useAuth";
 
 const navigation = {
   student: [
-    ["Dashboard", "/student/dashboard", LayoutDashboard], ["Browse Books", "/books", BookOpen], ["AI Assistant", "/ai-assistant", Bot], ["Borrowed Books", "/my-books", LibraryBig], ["Wishlist", "/wishlist", Heart], ["Seat Booking", "/seat-booking", CalendarDays], ["Notifications", "/notifications", Bell], ["Profile", "/profile", Users],
+    ["Dashboard", "/student/dashboard", LayoutDashboard], ["Browse Books", "/books", BookOpen], ["For You", "/recommendations", Sparkles], ["AI Assistant", "/ai-assistant", Bot], ["Borrowed Books", "/my-books", LibraryBig], ["Wishlist", "/wishlist", Heart], ["Seat Booking", "/seat-booking", CalendarDays], ["Notifications", "/notifications", Bell], ["Profile", "/profile", Users],
   ],
   librarian: [
     ["Dashboard", "/librarian/dashboard", LayoutDashboard], ["Manage Books", "/books", BookOpen], ["Borrow Requests", "/borrow-requests", LibraryBig], ["Seating Layout", "/librarian/seating", Armchair], ["Students", "/students", Users], ["Profile", "/profile", Users],

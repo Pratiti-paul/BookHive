@@ -1,5 +1,9 @@
 import express from "express";
-import { getAIStatus, chatBookAssistant } from "../controllers/aiController.js";
+import {
+  getAIStatus,
+  chatBookAssistant,
+  getRecommendations,
+} from "../controllers/aiController.js";
 import { protect, authorize } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
@@ -17,5 +21,12 @@ router.get("/status", protect, getAIStatus);
  * Protected: Student only
  */
 router.post("/chat", protect, authorize("student"), chatBookAssistant);
+
+/**
+ * Personalized AI Book Recommendations
+ * GET /api/ai/recommendations
+ * Protected: Student only
+ */
+router.get("/recommendations", protect, authorize("student"), getRecommendations);
 
 export default router;

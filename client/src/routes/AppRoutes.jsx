@@ -12,6 +12,7 @@ import MyBorrowedBooks from "../pages/BorrowedBooks/MyBorrowedBooks.jsx";
 import Wishlist from "../pages/Wishlist/Wishlist.jsx";
 import SeatBooking from "../pages/SeatBooking/SeatBooking.jsx";
 import AIAssistant from "../pages/AIAssistant/AIAssistant.jsx";
+import Recommendations from "../pages/Recommendations/Recommendations.jsx";
 import LibrarianDashboard from "../pages/librarian/LibrarianDashboard.jsx";
 import LibrarianSeatingLayout from "../pages/librarian/LibrarianSeatingLayout.jsx";
 import AdminDashboard from "../pages/Admin/AdminDashboard.jsx";
@@ -87,6 +88,15 @@ function AppRoutes() {
         element={
           <RoleRoute allowedRoles={["student"]}>
             <AIAssistant />
+          </RoleRoute>
+        }
+      />
+
+      <Route
+        path="/recommendations"
+        element={
+          <RoleRoute allowedRoles={["student"]}>
+            <Recommendations />
           </RoleRoute>
         }
       />
