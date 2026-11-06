@@ -1,4 +1,5 @@
 import { checkAIHealth } from "../services/aiService.js";
+import { chatWithBookAssistant } from "../services/bookAssistantService.js";
 
 /**
  * @desc    Get Gemini AI service configuration and readiness status
@@ -24,7 +25,31 @@ export const getAIStatus = async (req, res, next) => {
   }
 };
 
-export default {
-  getAIStatus,
+/**
+ * @desc    Chat with the AI Book Assistant (Database-grounded)
+ * @route   POST /api/ai/chat
+ * @access  Private (Student)
+ */
+export const chatBookAssistant = async (req, res, next) => {
+  try {
+    const { message, history } = req.body;
+
+    const result = await chatWithBookAssistant({
+      message,
+      history,
+      user: req.user,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
 };
 
+export default {
+  getAIStatus,
+  chatBookAssistant,
+};

@@ -1,6 +1,6 @@
 import express from "express";
-import { getAIStatus } from "../controllers/aiController.js";
-import { protect } from "../middleware/authMiddleware.js";
+import { getAIStatus, chatBookAssistant } from "../controllers/aiController.js";
+import { protect, authorize } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
@@ -11,5 +11,11 @@ const router = express.Router();
  */
 router.get("/status", protect, getAIStatus);
 
-export default router;
+/**
+ * AI Book Assistant Conversational Chat
+ * POST /api/ai/chat
+ * Protected: Student only
+ */
+router.post("/chat", protect, authorize("student"), chatBookAssistant);
 
+export default router;

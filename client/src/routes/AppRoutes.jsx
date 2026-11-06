@@ -11,6 +11,7 @@ import BookDetails from "../pages/BookDetails/BookDetails.jsx";
 import MyBorrowedBooks from "../pages/BorrowedBooks/MyBorrowedBooks.jsx";
 import Wishlist from "../pages/Wishlist/Wishlist.jsx";
 import SeatBooking from "../pages/SeatBooking/SeatBooking.jsx";
+import AIAssistant from "../pages/AIAssistant/AIAssistant.jsx";
 import LibrarianDashboard from "../pages/librarian/LibrarianDashboard.jsx";
 import LibrarianSeatingLayout from "../pages/librarian/LibrarianSeatingLayout.jsx";
 import AdminDashboard from "../pages/Admin/AdminDashboard.jsx";
@@ -68,6 +69,24 @@ function AppRoutes() {
         element={
           <RoleRoute allowedRoles={["student"]}>
             <SeatBooking />
+          </RoleRoute>
+        }
+      />
+
+      <Route
+        path="/ai-assistant"
+        element={
+          <RoleRoute allowedRoles={["student"]}>
+            <AIAssistant />
+          </RoleRoute>
+        }
+      />
+
+      <Route
+        path="/assistant"
+        element={
+          <RoleRoute allowedRoles={["student"]}>
+            <AIAssistant />
           </RoleRoute>
         }
       />
