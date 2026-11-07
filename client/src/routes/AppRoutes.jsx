@@ -113,7 +113,7 @@ function AppRoutes() {
     <Route
       path="/librarian/dashboard"
       element={
-        <RoleRoute allowedRoles={["librarian"]}>
+        <RoleRoute allowedRoles={["librarian", "admin"]}>
           <LibrarianDashboard />
         </RoleRoute>
       }

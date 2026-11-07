@@ -17,14 +17,17 @@ router.use(protect, authorize("librarian", "admin"));
 // Consolidated Librarian Dashboard Analytics
 router.get("/librarian/dashboard", getLibrarianDashboard);
 
-// Granular inventory analytics
+// Granular inventory analytics (with aliases)
 router.get("/librarian/inventory", getLibrarianInventory);
+router.get("/inventory", getLibrarianInventory);
 
-// Granular activity trends
+// Granular activity trends (with aliases)
 router.get("/librarian/activity", getLibrarianActivity);
+router.get("/activity", getLibrarianActivity);
 
-// Most popular books and categories
+// Most popular books and categories (with aliases)
 router.get("/librarian/popular-books", getLibrarianPopularBooks);
+router.get("/popular-books", getLibrarianPopularBooks);
 
 export default router;
 
