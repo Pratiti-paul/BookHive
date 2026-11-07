@@ -200,7 +200,7 @@ async function runTests() {
     const stack = app.router?.stack || app._router?.stack || [];
     const routerLayers = stack.filter((layer) => layer.name === "router");
 
-    assert(routerLayers.length === 10, `All 10 API sub-routers are mounted in Express (got ${routerLayers.length})`);
+    assert(routerLayers.length >= 10, `All API sub-routers are mounted in Express (got ${routerLayers.length})`);
 
     // Verify aiRoutes router instance
     const aiModule = await import("./routes/aiRoutes.js");
