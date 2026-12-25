@@ -11,6 +11,7 @@ import seatRoutes from "./routes/seatRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
+import librarianRoutes from "./routes/librarianRoutes.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 
 const app = express();
@@ -67,6 +68,7 @@ app.use("/api/seats", seatRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/analytics", analyticsRoutes);
+app.use("/api/librarian", librarianRoutes);
 
 // Test Route
 app.get("/", (req, res) => {
