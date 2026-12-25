@@ -1,4 +1,4 @@
-import { Armchair, Bell, BookOpen, Bot, Building2, CalendarDays, ChartLine, ChevronLeft, Heart, LayoutDashboard, LibraryBig, LogOut, Settings, Sparkles, Users } from "lucide-react";
+import { Armchair, Bell, BookOpen, Bot, Building2, CalendarDays, ChartLine, ChevronLeft, Compass, Heart, LayoutDashboard, LibraryBig, LogOut, Settings, Sparkles, Users } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import useAuth from "../../hooks/useAuth";
 
@@ -7,10 +7,10 @@ const navigation = {
     ["Dashboard", "/student/dashboard", LayoutDashboard], ["Browse Books", "/books", BookOpen], ["For You", "/recommendations", Sparkles], ["AI Assistant", "/ai-assistant", Bot], ["Borrowed Books", "/my-books", LibraryBig], ["Wishlist", "/wishlist", Heart], ["Seat Booking", "/seat-booking", CalendarDays], ["Notifications", "/notifications", Bell], ["Profile", "/profile", Users],
   ],
   librarian: [
-    ["Dashboard", "/librarian/dashboard", LayoutDashboard], ["Manage Books", "/books", BookOpen], ["Borrow Requests", "/borrow-requests", LibraryBig], ["Seating Layout", "/librarian/seating", Armchair], ["Seat Bookings", "/librarian/seat-bookings", CalendarDays], ["Students", "/librarian/students", Users], ["Profile", "/profile", Users],
+    ["Dashboard", "/librarian/dashboard", LayoutDashboard], ["Book Catalog", "/librarian/books", BookOpen], ["Browse Books", "/books", Compass], ["Borrow Requests", "/borrow-requests", LibraryBig], ["Seating Layout", "/librarian/seating", Armchair], ["Seat Bookings", "/librarian/seat-bookings", CalendarDays], ["Students", "/librarian/students", Users], ["Profile", "/profile", Users],
   ],
   admin: [
-    ["Dashboard", "/admin/dashboard", LayoutDashboard], ["Libraries", "/libraries", Building2], ["Manage Books", "/books", BookOpen], ["Seating Layout", "/librarian/seating", Armchair], ["Seat Bookings", "/librarian/seat-bookings", CalendarDays], ["Students", "/librarian/students", Users], ["Users", "/users", Users], ["Analytics", "/analytics", ChartLine], ["Settings", "/settings", Settings], ["Profile", "/profile", Users],
+    ["Dashboard", "/admin/dashboard", LayoutDashboard], ["Libraries", "/libraries", Building2], ["Book Catalog", "/librarian/books", BookOpen], ["Browse Books", "/books", Compass], ["Seating Layout", "/librarian/seating", Armchair], ["Seat Bookings", "/librarian/seat-bookings", CalendarDays], ["Students", "/librarian/students", Users], ["Users", "/users", Users], ["Analytics", "/analytics", ChartLine], ["Settings", "/settings", Settings], ["Profile", "/profile", Users],
   ],
 };
 

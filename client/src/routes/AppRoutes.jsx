@@ -18,6 +18,7 @@ import LibrarianSeatingLayout from "../pages/librarian/LibrarianSeatingLayout.js
 import BorrowRequests from "../pages/librarian/BorrowRequests.jsx";
 import SeatBookingsManagement from "../pages/librarian/SeatBookingsManagement.jsx";
 import StudentDirectory from "../pages/librarian/StudentDirectory.jsx";
+import BookCatalogManagement from "../pages/librarian/BookCatalogManagement.jsx";
 import AdminDashboard from "../pages/Admin/AdminDashboard.jsx";
 import Profile from "../pages/Profile/Profile.jsx";
 
@@ -145,6 +146,15 @@ function AppRoutes() {
       element={
         <RoleRoute allowedRoles={["librarian", "admin"]}>
           <StudentDirectory />
+        </RoleRoute>
+      }
+    />
+
+    <Route
+      path="/librarian/books"
+      element={
+        <RoleRoute allowedRoles={["librarian", "admin"]}>
+          <BookCatalogManagement />
         </RoleRoute>
       }
     />

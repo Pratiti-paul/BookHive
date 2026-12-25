@@ -24,6 +24,21 @@ export async function getBookById(bookId) {
   return response.data;
 }
 
+export async function createBook(payload) {
+  const response = await api.post("/books", payload);
+  return response.data;
+}
+
+export async function updateBook(bookId, payload) {
+  const response = await api.put(`/books/${bookId}`, payload);
+  return response.data;
+}
+
+export async function deleteBook(bookId) {
+  const response = await api.delete(`/books/${bookId}`);
+  return response.data;
+}
+
 export async function getBookReviews(bookId) {
   const response = await api.get(`/reviews/book/${bookId}`);
   return response.data;
