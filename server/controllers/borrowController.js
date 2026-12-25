@@ -40,11 +40,11 @@ export const requestBorrow = async (req, res) => {
       });
     }
 
-    // Check if the student already has an active borrow or pending request for this book
+    // Check if the student already has an active borrow, overdue loan, or pending request for this book
     const existingBorrow = await Borrow.findOne({
       student: req.user._id,
       book: book._id,
-      status: { $in: ["pending", "borrowed"] },
+      status: { $in: ["pending", "borrowed", "overdue"] },
     });
 
     if (existingBorrow) {
@@ -53,6 +53,8 @@ export const requestBorrow = async (req, res) => {
         message:
           existingBorrow.status === "pending"
             ? "You already have a pending borrow request for this book."
+            : existingBorrow.status === "overdue"
+            ? "You have an overdue copy of this book. Please return it before borrowing again."
             : "You currently have this book checked out.",
       });
     }
@@ -214,19 +216,78 @@ export const approveBorrowRequest = async (req, res) => {
       });
     }
 
-    // Atomic inventory validation and decrement to prevent race conditions or overselling
-    const updatedBook = await Book.findOneAndUpdate(
+    // Set 14-day loan window
+    const issueDate = new Date();
+    const dueDate = new Date(issueDate);
+    dueDate.setDate(dueDate.getDate() + 14);
+    const actionDate = new Date();
+
+    // Atomically claim the pending borrow request so concurrent approvals cannot decrement inventory twice
+    const claimedBorrow = await Borrow.findOneAndUpdate(
+      { _id: borrowId, status: "pending" },
       {
-        _id: borrow.book,
-        availableCopies: { $gt: 0 },
-      },
-      {
-        $inc: { availableCopies: -1 },
+        $set: {
+          status: "borrowed",
+          issueDate,
+          dueDate,
+          actionDate,
+          reviewedBy: req.user._id,
+        },
       },
       { new: true }
     );
 
+    if (!claimedBorrow) {
+      return res.status(409).json({
+        success: false,
+        message: "This borrow request has already been processed.",
+      });
+    }
+
+    // Atomic inventory validation and decrement to prevent overselling
+    let updatedBook;
+    try {
+      updatedBook = await Book.findOneAndUpdate(
+        {
+          _id: claimedBorrow.book,
+          availableCopies: { $gt: 0 },
+        },
+        {
+          $inc: { availableCopies: -1 },
+        },
+        { new: true }
+      );
+    } catch (invErr) {
+      // Roll back borrow claim if inventory decrement throws
+      await Borrow.findOneAndUpdate(
+        { _id: borrowId, status: "borrowed" },
+        {
+          $set: {
+            status: "pending",
+            issueDate: null,
+            dueDate: null,
+            actionDate: null,
+            reviewedBy: null,
+          },
+        }
+      );
+      throw invErr;
+    }
+
     if (!updatedBook) {
+      // Roll back borrow claim when no copies remain
+      await Borrow.findOneAndUpdate(
+        { _id: borrowId, status: "borrowed" },
+        {
+          $set: {
+            status: "pending",
+            issueDate: null,
+            dueDate: null,
+            actionDate: null,
+            reviewedBy: null,
+          },
+        }
+      );
       return res.status(400).json({
         success: false,
         message: "Cannot approve request: No copies are currently available.",
@@ -234,22 +295,18 @@ export const approveBorrowRequest = async (req, res) => {
     }
 
     if (updatedBook.availableCopies === 0) {
-      updatedBook.status = "unavailable";
-      await updatedBook.save();
+      if (typeof Book.updateOne === "function") {
+        await Book.updateOne(
+          { _id: updatedBook._id, availableCopies: 0 },
+          { $set: { status: "unavailable" } }
+        );
+      } else {
+        updatedBook.status = "unavailable";
+        if (typeof updatedBook.save === "function") {
+          await updatedBook.save();
+        }
+      }
     }
-
-    // Set 14-day loan window
-    const issueDate = new Date();
-    const dueDate = new Date();
-    dueDate.setDate(dueDate.getDate() + 14);
-
-    borrow.status = "borrowed";
-    borrow.issueDate = issueDate;
-    borrow.dueDate = dueDate;
-    borrow.actionDate = new Date();
-    borrow.reviewedBy = req.user._id;
-
-    await borrow.save();
 
     // Notify student about approval
     try {
@@ -260,7 +317,7 @@ export const approveBorrowRequest = async (req, res) => {
       });
 
       await createNotification({
-        recipient: borrow.student,
+        recipient: claimedBorrow.student,
         title: "Borrow Request Approved",
         message: `Your request to borrow "${updatedBook.title}" has been approved! Due date: ${formattedDue}.`,
         type: "Borrow",
@@ -269,7 +326,7 @@ export const approveBorrowRequest = async (req, res) => {
       console.error("Notification (approval) error:", notifyErr?.message || notifyErr);
     }
 
-    const populatedBorrow = await Borrow.findById(borrow._id)
+    const populatedBorrow = await Borrow.findById(claimedBorrow._id)
       .populate("student", "name email")
       .populate("book", "title author isbn coverImage availableCopies")
       .populate("library", "name city");
@@ -699,8 +756,8 @@ export const returnBook = async (req, res) => {
       });
     }
 
+    // Verify the referenced book exists before transitioning return state
     const book = await Book.findById(borrow.book);
-
     if (!book) {
       return res.status(404).json({
         success: false,
@@ -708,34 +765,77 @@ export const returnBook = async (req, res) => {
       });
     }
 
-    // Safely increase available copies
-    book.availableCopies += 1;
-    if (book.availableCopies > 0) {
-      book.status = "available";
-    }
-    await book.save();
-
     // Set return date & calculate fine (£/₹ 10 per overdue day)
-    borrow.returnDate = new Date();
+    const previousStatus = borrow.status;
+    const returnDate = new Date();
     const dueDate = new Date(borrow.dueDate);
-    const returnDate = borrow.returnDate;
+    let fine = 0;
 
-    if (returnDate > dueDate) {
+    if (borrow.dueDate && returnDate > dueDate) {
       const overdueDays = Math.round((returnDate - dueDate) / (1000 * 60 * 60 * 24));
-      borrow.fine = Math.max(overdueDays, 1) * 10;
-    } else {
-      borrow.fine = 0;
+      fine = Math.max(overdueDays, 1) * 10;
     }
 
-    borrow.status = "returned";
-    await borrow.save();
+    // Atomically claim the return transition so concurrent returns cannot double-increment inventory
+    const returnedBorrow = await Borrow.findOneAndUpdate(
+      { _id: borrowId, status: { $in: ["borrowed", "overdue"] } },
+      {
+        $set: {
+          status: "returned",
+          returnDate,
+          fine,
+        },
+      },
+      { new: true }
+    );
+
+    if (!returnedBorrow) {
+      return res.status(409).json({
+        success: false,
+        message: "Book has already been returned or cannot be returned.",
+      });
+    }
+
+    // Atomically increment availableCopies while ensuring it never exceeds totalCopies
+    try {
+      const updatedBook = await Book.findOneAndUpdate(
+        {
+          _id: returnedBorrow.book,
+          $expr: { $lt: ["$availableCopies", "$totalCopies"] },
+        },
+        {
+          $inc: { availableCopies: 1 },
+          $set: { status: "available" },
+        },
+        { new: true }
+      );
+
+      if (!updatedBook) {
+        console.warn(
+          `Return inventory warning: book ${returnedBorrow.book} already at max availableCopies (${book.availableCopies}/${book.totalCopies}).`
+        );
+      }
+    } catch (invErr) {
+      // Roll back borrow return transition if inventory update fails
+      await Borrow.findOneAndUpdate(
+        { _id: borrowId, status: "returned" },
+        {
+          $set: {
+            status: previousStatus,
+            returnDate: null,
+            fine: borrow.fine || 0,
+          },
+        }
+      );
+      throw invErr;
+    }
 
     // Notify student
     try {
       await createNotification({
-        recipient: borrow.student,
+        recipient: returnedBorrow.student,
         title: "Book Returned",
-        message: `You have successfully returned "${book.title}".${borrow.fine > 0 ? ` Overdue fine: ₹${borrow.fine}.` : ""}`,
+        message: `You have successfully returned "${book.title}".${returnedBorrow.fine > 0 ? ` Overdue fine: ₹${returnedBorrow.fine}.` : ""}`,
         type: "Borrow",
       });
     } catch (notifyErr) {
@@ -745,8 +845,8 @@ export const returnBook = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Book returned successfully.",
-      fine: borrow.fine,
-      borrow,
+      fine: returnedBorrow.fine,
+      borrow: returnedBorrow,
     });
   } catch (error) {
     console.error(error);
@@ -1062,7 +1162,7 @@ export const issueBook = async (req, res) => {
     const existingBorrow = await Borrow.findOne({
       student: student._id,
       book: book._id,
-      status: { $in: ["pending", "borrowed"] },
+      status: { $in: ["pending", "borrowed", "overdue"] },
     });
 
     if (existingBorrow) {
@@ -1071,6 +1171,8 @@ export const issueBook = async (req, res) => {
         message:
           existingBorrow.status === "pending"
             ? "Student has a pending request for this book."
+            : existingBorrow.status === "overdue"
+            ? "Student has an overdue copy of this book. Please return it first."
             : "Student already has this book borrowed.",
       });
     }

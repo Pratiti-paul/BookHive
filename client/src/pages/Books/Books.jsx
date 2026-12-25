@@ -33,8 +33,9 @@ function Books() {
 
   const loadFilterData = useCallback(async () => {
     try {
+      const isStudent = user?.role === "student";
       const calls = [getLibraries(), getBooks({ limit: 100, sort: "title" })];
-      if (user) {
+      if (isStudent) {
         calls.push(getWishlist());
         calls.push(getMyBorrowedBooks());
       }
@@ -42,8 +43,8 @@ function Books() {
       const results = await Promise.allSettled(calls);
       const libraryData = results[0].status === "fulfilled" ? results[0].value : {};
       const categoryData = results[1].status === "fulfilled" ? results[1].value : {};
-      const wishlistData = user && results[2]?.status === "fulfilled" ? results[2].value : {};
-      const borrowData = user && results[3]?.status === "fulfilled" ? results[3].value : {};
+      const wishlistData = isStudent && results[2]?.status === "fulfilled" ? results[2].value : {};
+      const borrowData = isStudent && results[3]?.status === "fulfilled" ? results[3].value : {};
 
       setLibraries(libraryData.libraries || []);
       setCategories([...new Set((categoryData.books || []).map((book) => book.category).filter(Boolean))].sort());

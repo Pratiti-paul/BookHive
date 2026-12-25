@@ -139,14 +139,14 @@ function BookDetails() {
         getBooks({ category: bookData.book.category, limit: 8, sort: "-createdAt" }),
       ];
 
-      if (user) {
+      if (user?.role === "student") {
         asyncCalls.push(getMyBorrowedBooks());
       }
 
       const results = await Promise.allSettled(asyncCalls);
       const reviewsResult = results[0];
       const relatedResult = results[1];
-      const borrowResult = user ? results[2] : null;
+      const borrowResult = user?.role === "student" ? results[2] : null;
 
       if (reviewsResult.status === "fulfilled") {
         setReviews(reviewsResult.value.reviews || []);
@@ -224,10 +224,18 @@ function BookDetails() {
     }
   };
 
+  // Normalize authenticated user ID (auth responses expose `user.id`, Mongoose docs expose `_id`)
+  const currentUserId = user?.id || user?._id || null;
+
   // Find if user already submitted a review
   const myReview = useMemo(
-    () => (user ? reviews.find((r) => (r.student?._id || r.student) === user._id) : null),
-    [reviews, user]
+    () =>
+      currentUserId
+        ? reviews.find(
+            (r) => String(r.student?._id || r.student) === String(currentUserId)
+          )
+        : null,
+    [reviews, currentUserId]
   );
 
   const averageRating = useMemo(() => {
@@ -642,7 +650,9 @@ function BookDetails() {
             ) : (
               <div className="grid gap-4 lg:grid-cols-2">
                 {reviews.map((review) => {
-                  const isOwner = user && (review.student?._id || review.student) === user._id;
+                  const isOwner =
+                    Boolean(currentUserId) &&
+                    String(review.student?._id || review.student) === String(currentUserId);
                   return (
                     <article
                       key={review._id}

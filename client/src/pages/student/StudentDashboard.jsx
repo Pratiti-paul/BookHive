@@ -41,7 +41,13 @@ function StudentDashboard() {
   const derived = useMemo(() => {
     const borrows = data?.borrows || [];
     const activeBorrows = borrows.filter((borrow) => borrow.status === "borrowed" || borrow.status === "overdue");
-    const activeBookings = (data?.bookings || []).filter((booking) => booking.status === "Booked" && new Date(booking.date) >= new Date(new Date().setHours(0, 0, 0, 0)));
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const activeBookings = (data?.bookings || []).filter(
+      (booking) =>
+        (booking.status || "").toLowerCase() === "booked" &&
+        new Date(booking.date) >= todayStart
+    );
     return {
       activeBorrows,
       upcoming: [...activeBorrows].sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)).slice(0, 4),
@@ -75,7 +81,7 @@ function StudentDashboard() {
     </section>
 
     <section className="mt-10"><SectionHeading title="Recommended Books" action={<Link to="/recommendations" className="inline-flex items-center gap-1 text-sm font-semibold text-amber-700 hover:text-amber-800">For You <ChevronRight size={16} /></Link>} />
-      {isLoading ? <SectionSkeleton count={4} className="sm:grid-cols-2 lg:grid-cols-4" /> : sectionError("books") ? <ErrorState message={sectionError("books")} onRetry={loadDashboard} /> : data.books.length === 0 ? <EmptyState message="No recommended books are available right now." /> : <div className="-mx-5 flex snap-x gap-4 overflow-x-auto px-5 pb-2 sm:-mx-8 sm:px-8">{data.books.slice(0, 6).map((book) => <motion.article initial={{ opacity: 0 }} animate={{ opacity: 1 }} key={book._id} className="w-48 shrink-0 snap-start rounded-xl border border-[#F3E8C8] bg-white p-3 shadow-sm transition hover:shadow-md"><BookCover book={book} /><div className="mt-3"><h3 className="truncate text-sm font-semibold text-[#1F2937]">{book.title}</h3><p className="mt-1 truncate text-xs text-gray-500">{book.author}</p><div className="mt-3 flex items-center justify-between"><span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">{book.category || "General"}</span><span className="text-xs text-gray-500">{book.availableCopies ?? 0} available</span></div></div></motion.article>)}</div>}</section>
+      {isLoading ? <SectionSkeleton count={4} className="sm:grid-cols-2 lg:grid-cols-4" /> : sectionError("books") ? <ErrorState message={sectionError("books")} onRetry={loadDashboard} /> : data.books.length === 0 ? <EmptyState message="No recommended books are available right now." /> : <div className="-mx-5 flex snap-x gap-4 overflow-x-auto px-5 pb-2 sm:-mx-8 sm:px-8">{data.books.slice(0, 6).map((book) => <Link key={book._id} to={`/books/${book._id}`} className="w-48 shrink-0 snap-start"><motion.article initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="h-full rounded-xl border border-[#F3E8C8] bg-white p-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"><BookCover book={book} /><div className="mt-3"><h3 className="truncate text-sm font-semibold text-[#1F2937]">{book.title}</h3><p className="mt-1 truncate text-xs text-gray-500">{book.author}</p><div className="mt-3 flex items-center justify-between"><span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">{book.category || "General"}</span><span className="text-xs text-gray-500">{book.availableCopies ?? 0} available</span></div></div></motion.article></Link>)}</div>}</section>
 
     <section className="mt-10 grid gap-8 xl:grid-cols-[.95fr_1.05fr]">
       <div><SectionHeading title="Active Seat Booking" action={<Link to="/seat-booking" className="inline-flex items-center gap-1 text-sm font-semibold text-amber-700 hover:text-amber-800">Manage <ChevronRight size={16} /></Link>} />

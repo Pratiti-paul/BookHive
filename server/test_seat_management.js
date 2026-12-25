@@ -59,6 +59,7 @@ async function runTests() {
   const originalSeatFindById = Seat.findById;
   const originalSeatCountDocuments = Seat.countDocuments;
   const originalSeatBookingFindOne = SeatBooking.findOne;
+  const originalSeatBookingFind = SeatBooking.find;
   const originalSeatBookingCreate = SeatBooking.create;
   const originalSeatBookingCountDocuments = SeatBooking.countDocuments;
   const originalNotificationCreate = Notification.create;
@@ -322,13 +323,22 @@ async function runTests() {
     };
     Seat.findById = () => Promise.resolve(seatWithActiveBooking);
 
-    // Active booking found:
+    // Helper to match active booking status queries (exact or case-insensitive $in)
+    const isActiveStatusQuery = (status) => {
+      if (status === "Booked" || status === "booked") return true;
+      if (Array.isArray(status?.$in)) {
+        return status.$in.includes("Booked") || status.$in.includes("booked");
+      }
+      return false;
+    };
+
+    // Active booking found (also tests lowercase "booked"):
     SeatBooking.findOne = (query) => {
-      if (query.status === "Booked") {
+      if (isActiveStatusQuery(query.status)) {
         return Promise.resolve({
           _id: new mongoose.Types.ObjectId(),
           seat: seatId1,
-          status: "Booked",
+          status: "booked",
         });
       }
       return Promise.resolve(null);
@@ -345,6 +355,29 @@ async function runTests() {
     assert(
       res10.body?.message?.includes("active bookings"),
       `Active booking deletion blocked: "${res10.body?.message}"`
+    );
+
+    // Deactivating a seat with an active booking is also blocked
+    const seatToDeactivate = {
+      _id: seatId1,
+      library: libA,
+      seatNumber: "A-1",
+      row: 1,
+      column: 1,
+      type: "regular",
+      isActive: true,
+      save: function () { return Promise.resolve(this); },
+    };
+    Seat.findById = () => Promise.resolve(seatToDeactivate);
+    const res10Deact = createMockResponse();
+    await updateSeat(
+      { user: { _id: librarianA, role: "librarian", library: libA }, params: { id: seatId1.toString() }, body: { isActive: false } },
+      res10Deact
+    );
+    assert(res10Deact.statusCode === 400, `Deactivating occupied seat blocked with 400 (got ${res10Deact.statusCode})`);
+    assert(
+      res10Deact.body?.message?.includes("active bookings"),
+      `Active booking deactivation blocked: "${res10Deact.body?.message}"`
     );
 
     // -------------------------------------------------------------
@@ -364,7 +397,7 @@ async function runTests() {
 
     // No active booking, but historical booking exists
     SeatBooking.findOne = (query) => {
-      if (query.status === "Booked") return Promise.resolve(null);
+      if (isActiveStatusQuery(query.status)) return Promise.resolve(null);
       return Promise.resolve({
         _id: new mongoose.Types.ObjectId(),
         seat: seatId1,
@@ -423,6 +456,16 @@ async function runTests() {
         librarian: librarianA,
       });
 
+    const getFutureDateString = (daysAhead) => {
+      const d = new Date();
+      d.setDate(d.getDate() + daysAhead);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+
+    SeatBooking.find = () => Promise.resolve([]); // No conflicting legacy bookings
     SeatBooking.findOne = () => Promise.resolve(null); // No duplicate user slot
     SeatBooking.countDocuments = () => Promise.resolve(5); // 5 booked out of 40
 
@@ -436,7 +479,7 @@ async function runTests() {
       user: { _id: student1, role: "student" },
       body: {
         libraryId: libA.toString(),
-        date: "2026-12-01",
+        date: getFutureDateString(7),
         startTime: "10:00",
         endTime: "12:00",
       },
@@ -456,6 +499,7 @@ async function runTests() {
     Seat.findById = originalSeatFindById;
     Seat.countDocuments = originalSeatCountDocuments;
     SeatBooking.findOne = originalSeatBookingFindOne;
+    SeatBooking.find = originalSeatBookingFind;
     SeatBooking.create = originalSeatBookingCreate;
     SeatBooking.countDocuments = originalSeatBookingCountDocuments;
     Notification.create = originalNotificationCreate;

@@ -366,9 +366,23 @@ export const updateSeat = async (req, res) => {
       seat.type = normalizedType;
     }
 
-    // Update active status
+    // Update active status (block deactivation when active bookings exist)
     if (isActive !== undefined) {
-      seat.isActive = Boolean(isActive);
+      const nextActive = Boolean(isActive);
+      if (seat.isActive && !nextActive) {
+        const activeBooking = await SeatBooking.findOne({
+          seat: seat._id,
+          status: { $in: ["Booked", "booked"] },
+        });
+        if (activeBooking) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "Cannot deactivate seat with active bookings. Please wait until reservations complete or are cancelled.",
+          });
+        }
+      }
+      seat.isActive = nextActive;
     }
 
     await seat.save();
@@ -432,10 +446,10 @@ export const deleteSeat = async (req, res) => {
       });
     }
 
-    // Check for active bookings: cannot delete if currently booked
+    // Check for active bookings: cannot delete if currently booked (case-insensitive status support)
     const activeBooking = await SeatBooking.findOne({
       seat: seat._id,
-      status: "Booked",
+      status: { $in: ["Booked", "booked"] },
     });
 
     if (activeBooking) {
@@ -628,7 +642,7 @@ export const configureBulkLayout = async (req, res) => {
         if (s.row > numRows || s.column > numCols) {
           const activeBooking = await SeatBooking.findOne({
             seat: s._id,
-            status: "Booked",
+            status: { $in: ["Booked", "booked"] },
           });
           if (!activeBooking) {
             s.isActive = false;

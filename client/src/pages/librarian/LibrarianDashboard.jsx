@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
   Armchair,
@@ -44,6 +44,7 @@ function LibrarianDashboard() {
   // Admin library switching
   const [libraries, setLibraries] = useState([]);
   const [selectedLibraryId, setSelectedLibraryId] = useState("");
+  const hasLoadedOnceRef = useRef(false);
 
   // Load libraries for admin
   useEffect(() => {
@@ -79,6 +80,7 @@ function LibrarianDashboard() {
 
         if (response?.success && response?.data) {
           setData(response.data);
+          hasLoadedOnceRef.current = true;
         } else {
           setErrorMessage("Failed to load analytics data.");
         }
@@ -98,7 +100,8 @@ function LibrarianDashboard() {
   );
 
   useEffect(() => {
-    fetchDashboardData(period, selectedLibraryId, false);
+    // Use background refresh when switching period/library after initial load
+    fetchDashboardData(period, selectedLibraryId, hasLoadedOnceRef.current);
   }, [fetchDashboardData, period, selectedLibraryId]);
 
   const handlePeriodChange = (newPeriod) => {
@@ -155,7 +158,7 @@ function LibrarianDashboard() {
               {libraryInfo?.name && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-700">
                   {libraryInfo.name}
-                  {libraryInfo.code ? ` (${libraryInfo.code})` : ""}
+                  {libraryInfo.city ? ` · ${libraryInfo.city}` : ""}
                 </span>
               )}
             </div>
@@ -288,7 +291,7 @@ function LibrarianDashboard() {
                   icon={TrendingUp}
                   label="Active Loans"
                   value={borrowing.totalActiveBorrowings ?? overview.borrowedCopies ?? 0}
-                  detail={`${borrowing.currentlyBorrowed ?? 0} active on-time borrowings`}
+                  detail={`${borrowing.onTimeBorrowed ?? borrowing.currentlyBorrowed ?? 0} on-time · ${borrowing.overdueBorrowings ?? 0} overdue`}
                 />
                 <StatCard
                   icon={AlertTriangle}
@@ -720,11 +723,19 @@ function LibrarianDashboard() {
                     </div>
 
                     <div className="rounded-xl border border-gray-100 bg-stone-50/60 p-3">
-                      <span className="text-xs text-gray-500">Upcoming</span>
+                      <span className="text-xs text-gray-500">In Progress</span>
                       <p className="mt-1 text-xl font-bold text-amber-600">
+                        {seats.activeReservations ?? 0}
+                      </p>
+                      <span className="text-[11px] text-gray-400">active right now</span>
+                    </div>
+
+                    <div className="rounded-xl border border-gray-100 bg-stone-50/60 p-3">
+                      <span className="text-xs text-gray-500">Upcoming</span>
+                      <p className="mt-1 text-xl font-bold text-sky-600">
                         {seats.upcomingReservations ?? 0}
                       </p>
-                      <span className="text-[11px] text-gray-400">booked sessions</span>
+                      <span className="text-[11px] text-gray-400">future sessions</span>
                     </div>
 
                     <div className="rounded-xl border border-gray-100 bg-stone-50/60 p-3">
@@ -733,6 +744,16 @@ function LibrarianDashboard() {
                         {seats.completedReservations ?? 0}
                       </p>
                       <span className="text-[11px] text-gray-400">past sessions</span>
+                    </div>
+
+                    <div className="rounded-xl border border-gray-100 bg-stone-50/60 p-3">
+                      <span className="text-xs text-gray-500">Cancelled</span>
+                      <p className="mt-1 text-xl font-bold text-rose-600">
+                        {seats.cancelledReservations ?? 0}
+                      </p>
+                      <span className="text-[11px] text-gray-400">
+                        of {seats.totalReservations ?? 0} total bookings
+                      </span>
                     </div>
                   </div>
 
@@ -762,7 +783,7 @@ function LibrarianDashboard() {
                                   Seat {seat.seatNumber}
                                 </span>
                                 <span className="ml-1.5 text-[11px] text-gray-400 capitalize">
-                                  ({seat.type || "standard"})
+                                  ({seat.type || "regular"})
                                 </span>
                               </div>
                             </div>

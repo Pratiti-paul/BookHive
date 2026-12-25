@@ -14,6 +14,7 @@ import {
   rejectRenewalRequest,
   returnBook,
   getMyBorrowedBooks,
+  issueBook,
 } from "./controllers/borrowController.js";
 
 function createMockResponse() {
@@ -60,6 +61,9 @@ async function runTests() {
   const originalBorrowFindOne = Borrow.findOne;
   const originalBorrowFind = Borrow.find;
   const originalBorrowFindById = Borrow.findById;
+  const originalBorrowFindOneAndUpdate = Borrow.findOneAndUpdate;
+  const originalBookUpdateOne = Book.updateOne;
+  const originalUserFindById = User.findById;
   const originalLibraryFindById = Library.findById;
   const originalNotificationCreate = Notification.create;
 
@@ -242,6 +246,18 @@ async function runTests() {
       save: function () {
         return Promise.resolve(this);
       },
+    };
+
+    Borrow.findOneAndUpdate = (filter, update) => {
+      if (filter.status === "pending" && pendingBorrowLibA.status === "pending") {
+        Object.assign(pendingBorrowLibA, update.$set);
+        return Promise.resolve(pendingBorrowLibA);
+      }
+      if (filter.status === "borrowed" && pendingBorrowLibA.status === "borrowed") {
+        Object.assign(pendingBorrowLibA, update.$set);
+        return Promise.resolve(pendingBorrowLibA);
+      }
+      return Promise.resolve(null);
     };
 
     Borrow.findById = (id) => ({
@@ -450,7 +466,26 @@ async function runTests() {
     };
 
     Borrow.findById = () => Promise.resolve(overdueBorrow);
+    Borrow.findOneAndUpdate = (filter, update) => {
+      const allowed = Array.isArray(filter.status?.$in)
+        ? filter.status.$in.includes(overdueBorrow.status)
+        : overdueBorrow.status === filter.status;
+      if (allowed) {
+        Object.assign(overdueBorrow, update.$set);
+        return Promise.resolve(overdueBorrow);
+      }
+      return Promise.resolve(null);
+    };
     Book.findById = () => Promise.resolve(loanBook);
+    Book.findOneAndUpdate = (filter, update) => {
+      if (update.$inc?.availableCopies) {
+        loanBook.availableCopies += update.$inc.availableCopies;
+      }
+      if (update.$set?.status) {
+        loanBook.status = update.$set.status;
+      }
+      return Promise.resolve(loanBook);
+    };
 
     const req10 = {
       user: { _id: new mongoose.Types.ObjectId(), role: "librarian", library: libA },
@@ -493,15 +528,168 @@ async function runTests() {
       `Student query is strictly scoped to req.user._id`
     );
 
+    // -------------------------------------------------------------
+    // SCENARIO 12: Concurrent duplicate borrow approval (atomic claim)
+    // -------------------------------------------------------------
+    console.log("\nScenario 12: Concurrent duplicate borrow approval decrements inventory only once");
+    const concurrentPending = {
+      _id: borrowId1,
+      student: studentId1,
+      book: bookIdA,
+      library: libA,
+      status: "pending",
+    };
+    const concurrentBook = {
+      _id: bookIdA,
+      title: "Concurrency in Practice",
+      totalCopies: 3,
+      availableCopies: 2,
+      status: "available",
+    };
+    let approveDecrements = 0;
+
+    Borrow.findById = () => ({
+      populate: () => ({
+        populate: () => ({
+          populate: () => Promise.resolve({ ...concurrentPending }),
+        }),
+      }),
+      then: (resolve) => resolve({ ...concurrentPending }),
+    });
+    Borrow.findOneAndUpdate = (filter, update) => {
+      if (filter.status === "pending" && concurrentPending.status === "pending") {
+        Object.assign(concurrentPending, update.$set);
+        return Promise.resolve({ ...concurrentPending });
+      }
+      if (filter.status === "borrowed" && concurrentPending.status === "borrowed") {
+        Object.assign(concurrentPending, update.$set);
+        return Promise.resolve({ ...concurrentPending });
+      }
+      return Promise.resolve(null);
+    };
+    Book.findOneAndUpdate = (filter, update) => {
+      if (filter.availableCopies?.$gt === 0 && concurrentBook.availableCopies > 0) {
+        approveDecrements++;
+        concurrentBook.availableCopies += update.$inc.availableCopies;
+        return Promise.resolve({ ...concurrentBook });
+      }
+      return Promise.resolve(null);
+    };
+    Book.updateOne = () => Promise.resolve({ modifiedCount: 1 });
+
+    const req12 = {
+      user: { _id: new mongoose.Types.ObjectId(), role: "librarian", library: libA },
+      params: { borrowId: borrowId1.toString() },
+    };
+    const res12A = createMockResponse();
+    const res12B = createMockResponse();
+    await Promise.all([approveBorrowRequest(req12, res12A), approveBorrowRequest(req12, res12B)]);
+    const approveCodes = [res12A.statusCode, res12B.statusCode].sort();
+    assert(approveCodes[0] === 200 && approveCodes[1] === 409, `Exactly one 200 and one 409 (got ${approveCodes.join(", ")})`);
+    assert(approveDecrements === 1, `Inventory decremented exactly once (got ${approveDecrements})`);
+    assert(concurrentBook.availableCopies === 1, `availableCopies is 1 (got ${concurrentBook.availableCopies})`);
+
+    // -------------------------------------------------------------
+    // SCENARIO 13: Concurrent duplicate return (atomic claim + totalCopies cap)
+    // -------------------------------------------------------------
+    console.log("\nScenario 13: Concurrent duplicate return increments inventory only once");
+    const concurrentLoan = {
+      _id: borrowId1,
+      student: studentId1,
+      book: bookIdA,
+      library: libA,
+      status: "borrowed",
+      dueDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      fine: 0,
+    };
+    const returnBookDoc = {
+      _id: bookIdA,
+      title: "Atomic Return Test",
+      totalCopies: 2,
+      availableCopies: 1,
+      status: "available",
+    };
+    let returnIncrements = 0;
+    let capturedReturnFilter = null;
+
+    Borrow.findById = () => Promise.resolve({ ...concurrentLoan });
+    Borrow.findOneAndUpdate = (filter, update) => {
+      const allowed = Array.isArray(filter.status?.$in) && filter.status.$in.includes(concurrentLoan.status);
+      if (allowed) {
+        Object.assign(concurrentLoan, update.$set);
+        return Promise.resolve({ ...concurrentLoan });
+      }
+      return Promise.resolve(null);
+    };
+    Book.findById = () => Promise.resolve({ ...returnBookDoc });
+    Book.findOneAndUpdate = (filter, update) => {
+      capturedReturnFilter = filter;
+      if (returnBookDoc.availableCopies < returnBookDoc.totalCopies) {
+        returnIncrements++;
+        returnBookDoc.availableCopies += update.$inc.availableCopies;
+        return Promise.resolve({ ...returnBookDoc });
+      }
+      return Promise.resolve(null);
+    };
+
+    const req13 = {
+      user: { _id: new mongoose.Types.ObjectId(), role: "librarian", library: libA },
+      params: { borrowId: borrowId1.toString() },
+    };
+    const res13A = createMockResponse();
+    const res13B = createMockResponse();
+    await Promise.all([returnBook(req13, res13A), returnBook(req13, res13B)]);
+    const returnCodes = [res13A.statusCode, res13B.statusCode].sort();
+    assert(returnCodes[0] === 200 && returnCodes[1] === 409, `Exactly one 200 and one 409 (got ${returnCodes.join(", ")})`);
+    assert(returnIncrements === 1, `Inventory incremented exactly once (got ${returnIncrements})`);
+    assert(returnBookDoc.availableCopies === 2, `availableCopies capped at totalCopies=2 (got ${returnBookDoc.availableCopies})`);
+    assert(Boolean(capturedReturnFilter?.$expr), `Return update enforces availableCopies < totalCopies via $expr`);
+
+    // -------------------------------------------------------------
+    // SCENARIO 14: Overdue loan blocks duplicate request and direct issue
+    // -------------------------------------------------------------
+    console.log("\nScenario 14: Overdue loan blocks duplicate requestBorrow and direct issueBook");
+    let capturedDupQueryReq = null;
+    let capturedDupQueryIssue = null;
+
+    Book.findById = (id) => ({
+      populate: () => Promise.resolve({ _id: bookIdA, title: "Overdue Book", library: { _id: libA }, availableCopies: 2, status: "available" }),
+      then: (resolve) => resolve({ _id: bookIdA, title: "Overdue Book", library: libA, availableCopies: 2, status: "available" }),
+    });
+    Borrow.findOne = (query) => {
+      if (!capturedDupQueryReq) capturedDupQueryReq = query;
+      else capturedDupQueryIssue = query;
+      return Promise.resolve({ _id: borrowId1, status: "overdue" });
+    };
+    User.findById = () => Promise.resolve({ _id: studentId1, role: "student" });
+    Library.findById = () => Promise.resolve({ _id: libA, name: "North Branch" });
+
+    const res14Req = createMockResponse();
+    await requestBorrow({ user: { _id: studentId1, role: "student" }, body: { bookId: bookIdA.toString() } }, res14Req);
+    assert(res14Req.statusCode === 400, `requestBorrow blocked for overdue loan (got ${res14Req.statusCode})`);
+    assert(capturedDupQueryReq?.status?.$in?.includes("overdue"), `requestBorrow query checks overdue status`);
+    assert(res14Req.body?.message?.toLowerCase().includes("overdue"), `requestBorrow message mentions overdue`);
+
+    const res14Issue = createMockResponse();
+    await issueBook(
+      { user: { _id: new mongoose.Types.ObjectId(), role: "librarian", library: libA }, body: { studentId: studentId1.toString(), bookId: bookIdA.toString() } },
+      res14Issue
+    );
+    assert(res14Issue.statusCode === 400, `issueBook blocked for overdue loan (got ${res14Issue.statusCode})`);
+    assert(capturedDupQueryIssue?.status?.$in?.includes("overdue"), `issueBook query checks overdue status`);
+
   } finally {
     // Restore original methods
     Book.findById = originalBookFindById;
     Book.findOneAndUpdate = originalBookFindOneAndUpdate;
+    Book.updateOne = originalBookUpdateOne;
     Borrow.create = originalBorrowCreate;
     Borrow.findOne = originalBorrowFindOne;
     Borrow.find = originalBorrowFind;
     Borrow.findById = originalBorrowFindById;
+    Borrow.findOneAndUpdate = originalBorrowFindOneAndUpdate;
     Library.findById = originalLibraryFindById;
+    User.findById = originalUserFindById;
     Notification.create = originalNotificationCreate;
   }
 

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Book from "../models/Book.js";
 import Borrow from "../models/Borrow.js";
+import Library from "../models/Library.js";
 import Seat from "../models/Seat.js";
 import SeatBooking from "../models/SeatBooking.js";
 
@@ -113,9 +114,27 @@ export const getBorrowingOverviewMetrics = async (libraryId = null) => {
       $group: {
         _id: null,
         totalBorrowings: { $sum: 1 },
-        currentlyBorrowed: {
-          $sum: { $cond: [{ $eq: ["$status", "borrowed"] }, 1, 0] },
+        // On-time active loans: status "borrowed" with dueDate >= now (or unset)
+        onTimeBorrowed: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ["$status", "borrowed"] },
+                  {
+                    $or: [
+                      { $gte: ["$dueDate", now] },
+                      { $eq: ["$dueDate", null] },
+                    ],
+                  },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
         },
+        // Overdue active loans: status "overdue" OR status "borrowed" past dueDate
         overdueBorrowings: {
           $sum: {
             $cond: [
@@ -125,6 +144,7 @@ export const getBorrowingOverviewMetrics = async (libraryId = null) => {
                   {
                     $and: [
                       { $eq: ["$status", "borrowed"] },
+                      { $ne: ["$dueDate", null] },
                       { $lt: ["$dueDate", now] },
                     ],
                   },
@@ -152,14 +172,19 @@ export const getBorrowingOverviewMetrics = async (libraryId = null) => {
   ]);
 
   const stats = borrowAgg[0] || {};
-  const currentlyBorrowed = stats.currentlyBorrowed || 0;
   const overdueBorrowings = stats.overdueBorrowings || 0;
-  const totalActiveBorrowings = currentlyBorrowed + (stats.overdueBorrowingsOnly || 0);
+  // Support mocks that supply currentlyBorrowed directly alongside real aggregation output (onTimeBorrowed)
+  const onTimeBorrowed =
+    stats.onTimeBorrowed !== undefined
+      ? stats.onTimeBorrowed
+      : stats.currentlyBorrowed || 0;
+  const totalActiveBorrowings = onTimeBorrowed + overdueBorrowings;
 
   return {
     totalBorrowings: stats.totalBorrowings || 0,
-    totalActiveBorrowings: currentlyBorrowed + overdueBorrowings,
-    currentlyBorrowed,
+    totalActiveBorrowings,
+    onTimeBorrowed,
+    currentlyBorrowed: onTimeBorrowed,
     overdueBorrowings,
     pendingBorrowRequests: stats.pendingBorrowRequests || 0,
     pendingRenewalRequests: stats.pendingRenewalRequests || 0,
@@ -196,9 +221,13 @@ export const getSeatOverviewMetrics = async (libraryId = null) => {
   const activeSeats = seatCounts[0]?.activeSeats || 0;
   const inactiveSeats = seatCounts[0]?.inactiveSeats || 0;
 
-  // Bookings breakdown
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  // Bookings breakdown (using local day boundaries and HH:mm comparison)
+  const now = new Date();
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const tomorrowStart = new Date(todayStart);
+  tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+  const currentTimeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 
   const bookingAgg = await SeatBooking.aggregate([
     { $match: bookingMatch },
@@ -206,13 +235,43 @@ export const getSeatOverviewMetrics = async (libraryId = null) => {
       $group: {
         _id: null,
         totalReservations: { $sum: 1 },
+        // In-progress right now: booked on today's date with startTime <= now < endTime
+        activeReservations: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  { $in: ["$status", ["booked", "Booked"]] },
+                  { $gte: ["$date", todayStart] },
+                  { $lt: ["$date", tomorrowStart] },
+                  { $lte: ["$startTime", currentTimeStr] },
+                  { $gt: ["$endTime", currentTimeStr] },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+        // Upcoming: booked for future dates OR later today
         upcomingReservations: {
           $sum: {
             $cond: [
               {
                 $and: [
                   { $in: ["$status", ["booked", "Booked"]] },
-                  { $gte: ["$date", today] },
+                  {
+                    $or: [
+                      { $gte: ["$date", tomorrowStart] },
+                      {
+                        $and: [
+                          { $gte: ["$date", todayStart] },
+                          { $lt: ["$date", tomorrowStart] },
+                          { $gt: ["$startTime", currentTimeStr] },
+                        ],
+                      },
+                    ],
+                  },
                 ],
               },
               1,
@@ -233,15 +292,19 @@ export const getSeatOverviewMetrics = async (libraryId = null) => {
   const bStats = bookingAgg[0] || {};
   const totalReservations = bStats.totalReservations || 0;
   const upcomingReservations = bStats.upcomingReservations || 0;
+  const activeReservations = bStats.activeReservations || 0;
   const completedReservations = bStats.completedReservations || 0;
   const cancelledReservations = bStats.cancelledReservations || 0;
 
-  // Active reservations: bookings with status booked on current date
-  const activeReservations = upcomingReservations;
-
-  // Most frequently reserved seats
+  // Most frequently reserved seats (exclude cancelled bookings)
   const mostReservedSeats = await SeatBooking.aggregate([
-    { $match: { ...bookingMatch, seat: { $ne: null } } },
+    {
+      $match: {
+        ...bookingMatch,
+        seat: { $ne: null },
+        status: { $in: ["booked", "Booked", "completed", "Completed"] },
+      },
+    },
     { $group: { _id: "$seat", reservationCount: { $sum: 1 } } },
     { $sort: { reservationCount: -1 } },
     { $limit: 5 },
@@ -386,21 +449,22 @@ export const getBorrowingActivityAnalytics = async (libraryId = null, period = "
   const days = SUPPORTED_PERIODS[period] || 30;
   const startDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-  // Time-window borrow activity (grouped by date)
+  // Consistent filter for actual issued borrowings (excludes pending/rejected requests)
+  const issuedLoanDateFilter = {
+    ...borrowMatch,
+    status: { $in: ["borrowed", "returned", "overdue"] },
+    $or: [
+      { issueDate: { $gte: startDate } },
+      { issueDate: null, createdAt: { $gte: startDate } },
+    ],
+  };
+
+  // Time-window borrow activity (grouped by UTC date string)
   const activityAggregation = await Borrow.aggregate([
-    {
-      $match: {
-        ...borrowMatch,
-        $or: [
-          { issueDate: { $gte: startDate } },
-          { requestDate: { $gte: startDate } },
-          { createdAt: { $gte: startDate } },
-        ],
-      },
-    },
+    { $match: issuedLoanDateFilter },
     {
       $project: {
-        dateRef: { $ifNull: ["$issueDate", { $ifNull: ["$requestDate", "$createdAt"] }] },
+        dateRef: { $ifNull: ["$issueDate", "$createdAt"] },
         status: 1,
       },
     },
@@ -420,14 +484,8 @@ export const getBorrowingActivityAnalytics = async (libraryId = null, period = "
     },
   ]);
 
-  // Total borrowed in period
-  const borrowedInPeriod = await Borrow.countDocuments({
-    ...borrowMatch,
-    $or: [
-      { issueDate: { $gte: startDate } },
-      { requestDate: { $gte: startDate } },
-    ],
-  });
+  // Total borrowed in period (matches activityAggregation filter exactly)
+  const borrowedInPeriod = await Borrow.countDocuments(issuedLoanDateFilter);
 
   // Total returned in period
   const returnedInPeriod = await Borrow.countDocuments({
@@ -436,13 +494,13 @@ export const getBorrowingActivityAnalytics = async (libraryId = null, period = "
     returnDate: { $gte: startDate },
   });
 
-  // Overdue count in period
+  // Overdue count whose due date falls within the selected period
   const now = new Date();
   const overdueInPeriod = await Borrow.countDocuments({
     ...borrowMatch,
     $or: [
-      { status: "overdue" },
-      { status: "borrowed", dueDate: { $lt: now } },
+      { status: "overdue", dueDate: { $gte: startDate } },
+      { status: "borrowed", dueDate: { $gte: startDate, $lt: now } },
     ],
   });
 
@@ -554,7 +612,28 @@ export const getLibrarianDashboardAnalytics = async ({
     throw err;
   }
 
-  const [overview, borrowing, inventory, seats, activity] = await Promise.all([
+  const fetchLibraryMetadata = async () => {
+    const targetId = toObjectId(libraryId);
+    if (!targetId) return null;
+    try {
+      const query = Library.findById(targetId);
+      if (!query) return null;
+      const doc = typeof query.select === "function"
+        ? await query.select("name city state status").lean()
+        : await query;
+      if (!doc) return null;
+      return {
+        _id: doc._id,
+        name: doc.name,
+        city: doc.city || "",
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const [library, overview, borrowing, inventory, seats, activity] = await Promise.all([
+    fetchLibraryMetadata(),
     getLibraryOverviewMetrics(libraryId),
     getBorrowingOverviewMetrics(libraryId),
     getInventoryAnalytics(libraryId),
@@ -563,6 +642,7 @@ export const getLibrarianDashboardAnalytics = async ({
   ]);
 
   return {
+    library,
     overview,
     borrowing,
     inventory,

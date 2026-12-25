@@ -113,7 +113,7 @@ export const createReview = async (req, res) => {
     }
 
     const populatedReview = await Review.findById(review._id)
-      .populate("student", "name email")
+      .populate("student", "name profileImage")
       .populate("book", "title author coverImage rating totalReviews");
 
     res.status(201).json({
@@ -154,7 +154,7 @@ export const getBookReviews = async (req, res) => {
     }
 
     const reviews = await Review.find({ book: bookId })
-      .populate("student", "name email")
+      .populate("student", "name profileImage")
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -256,7 +256,7 @@ export const updateReview = async (req, res) => {
     try {
       if (typeof Review.findById(review._id)?.populate === "function") {
         populatedReview = await Review.findById(review._id)
-          .populate("student", "name email")
+          .populate("student", "name profileImage")
           .populate("book", "title author coverImage rating totalReviews");
       }
     } catch {

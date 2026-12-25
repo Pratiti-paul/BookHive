@@ -239,6 +239,37 @@ async function runTests() {
       const borrowing = await getBorrowingOverviewMetrics(libraryIdA);
 
       assert(borrowing.overdueBorrowings === 5, `Overdue borrowing count is 5 (got ${borrowing.overdueBorrowings})`);
+      assert(borrowing.onTimeBorrowed === 12, `On-time borrowed count is 12 (got ${borrowing.onTimeBorrowed})`);
+      assert(borrowing.totalActiveBorrowings === 17, `totalActiveBorrowings = 12 on-time + 5 overdue = 17 (no double-count)`);
+    }
+
+    // -------------------------------------------------------------
+    // SCENARIO 8B: Pipeline stages prevent double-counting overdue loans
+    // -------------------------------------------------------------
+    console.log("\nScenario 8B: Borrowing overview pipeline separates onTimeBorrowed from overdueBorrowings");
+    {
+      let capturedBorrowPipeline = null;
+      Borrow.aggregate = (pipeline) => {
+        capturedBorrowPipeline = pipeline;
+        return Promise.resolve([
+          {
+            _id: null,
+            totalBorrowings: 20,
+            onTimeBorrowed: 6,
+            overdueBorrowings: 4,
+            pendingBorrowRequests: 3,
+            pendingRenewalRequests: 1,
+            returnedBooks: 7,
+            rejectedRequests: 0,
+          },
+        ]);
+      };
+
+      const borrowing = await getBorrowingOverviewMetrics(libraryIdA);
+      const groupStage = capturedBorrowPipeline.find((s) => s.$group)?.$group;
+      assert(Boolean(groupStage?.onTimeBorrowed), "Pipeline computes onTimeBorrowed separately");
+      assert(borrowing.totalActiveBorrowings === 10, `totalActiveBorrowings is 6 + 4 = 10 (got ${borrowing.totalActiveBorrowings})`);
+      assert(borrowing.currentlyBorrowed === 6, `currentlyBorrowed reflects on-time active loans (6)`);
     }
 
     // -------------------------------------------------------------
@@ -301,8 +332,10 @@ async function runTests() {
     console.log("\nScenario 11: Seat reservation status aggregation");
     {
       Seat.aggregate = () => Promise.resolve([]);
+      let capturedMostReservedMatch = null;
       SeatBooking.aggregate = (pipeline) => {
         if (pipeline[1]?.$group?.reservationCount) {
+          capturedMostReservedMatch = pipeline[0]?.$match;
           // most reserved seats pipeline
           return Promise.resolve([
             {
@@ -322,6 +355,7 @@ async function runTests() {
           {
             _id: null,
             totalReservations: 60,
+            activeReservations: 3,
             upcomingReservations: 12,
             completedReservations: 40,
             cancelledReservations: 8,
@@ -332,9 +366,16 @@ async function runTests() {
       const seats = await getSeatOverviewMetrics(libraryIdA);
 
       assert(seats.totalReservations === 60, `Total reservations is 60 (got ${seats.totalReservations})`);
+      assert(seats.activeReservations === 3, `Active (in-progress) reservations is 3 (got ${seats.activeReservations})`);
       assert(seats.upcomingReservations === 12, `Upcoming reservations is 12 (got ${seats.upcomingReservations})`);
       assert(seats.completedReservations === 40, `Completed reservations is 40 (got ${seats.completedReservations})`);
       assert(seats.cancelledReservations === 8, `Cancelled reservations is 8 (got ${seats.cancelledReservations})`);
+      assert(
+        Array.isArray(capturedMostReservedMatch?.status?.$in) &&
+          !capturedMostReservedMatch.status.$in.includes("cancelled") &&
+          !capturedMostReservedMatch.status.$in.includes("Cancelled"),
+        "mostReservedSeats excludes cancelled bookings"
+      );
     }
 
     // -------------------------------------------------------------
@@ -385,6 +426,8 @@ async function runTests() {
         { category: "Algorithms", borrowCount: 22 },
       ];
 
+      let capturedTrendMatch = null;
+      const capturedCountQueries = [];
       Borrow.aggregate = (pipeline) => {
         if (pipeline.some((s) => s.$group?._id === "$book")) {
           return Promise.resolve(mockPopularBooks);
@@ -392,10 +435,14 @@ async function runTests() {
         if (pipeline.some((s) => s.$group?._id === "$bookDetails.category")) {
           return Promise.resolve(mockCategories);
         }
+        capturedTrendMatch = pipeline[0]?.$match;
         return Promise.resolve([]);
       };
 
-      Borrow.countDocuments = () => Promise.resolve(10);
+      Borrow.countDocuments = (query) => {
+        capturedCountQueries.push(query);
+        return Promise.resolve(10);
+      };
 
       const activity = await getBorrowingActivityAnalytics(libraryIdA, "30d");
 
@@ -404,6 +451,24 @@ async function runTests() {
       assert(activity.mostBorrowedBooks[0].borrowCount === 28, "Top book has borrowCount 28");
       assert(activity.popularCategories.length === 2, "Returns 2 popular categories");
       assert(activity.popularCategories[0].category === "Software Engineering", "Top category is Software Engineering");
+      assert(
+        Array.isArray(capturedTrendMatch?.status?.$in) &&
+          !capturedTrendMatch.status.$in.includes("pending") &&
+          !capturedTrendMatch.status.$in.includes("rejected"),
+        "borrowingTrends excludes pending and rejected requests"
+      );
+      const borrowedCountQuery = capturedCountQueries[0];
+      assert(
+        Array.isArray(borrowedCountQuery?.status?.$in) &&
+          !borrowedCountQuery.status.$in.includes("pending") &&
+          !borrowedCountQuery.status.$in.includes("rejected"),
+        "borrowedInPeriod excludes pending and rejected requests"
+      );
+      const overdueCountQuery = capturedCountQueries[2];
+      assert(
+        overdueCountQuery?.$or?.every((cond) => Boolean(cond.dueDate?.$gte)),
+        "overdueInPeriod filters by period startDate"
+      );
     }
 
     // -------------------------------------------------------------
@@ -483,9 +548,10 @@ async function runTests() {
       assert(resGlobal.statusCode === 200, "Admin global access returns 200 OK");
       assert(Object.keys(capturedMatchGlobal).length === 0, "Global query has unconstrained match filter {}");
       assert(resGlobal.body?.data?.overview?.totalBooks === 150, "Admin receives platform-wide book count (150)");
+      assert(resGlobal.body?.data?.library === null, "Global admin dashboard has null library metadata");
 
       // Admin requests specific library
-      Library.findById = (id) => Promise.resolve({ _id: libraryIdA, name: "Central Library" });
+      Library.findById = (id) => Promise.resolve({ _id: libraryIdA, name: "Central Library", city: "Pune" });
       const reqSpecific = {
         user: { _id: adminId, role: "admin" },
         query: { libraryId: libraryIdA.toString() },
@@ -497,6 +563,7 @@ async function runTests() {
       });
 
       assert(resSpecific.statusCode === 200, "Admin specific library access returns 200 OK");
+      assert(resSpecific.body?.data?.library?.name === "Central Library", "Specific library dashboard returns library metadata");
     }
 
     // -------------------------------------------------------------

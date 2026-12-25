@@ -472,6 +472,34 @@ async function runTests() {
       `Student 2 cannot read Student 1's reviews`
     );
 
+    // -------------------------------------------------------------
+    // SCENARIO 16: Public review responses do not expose student emails
+    // -------------------------------------------------------------
+    console.log("\nScenario 16: getBookReviews does not populate or expose student email");
+    let capturedStudentSelect = null;
+    Book.findById = () => Promise.resolve({ _id: bookId1, title: "Clean Code" });
+    Review.find = () => ({
+      populate: (field, select) => {
+        if (field === "student") capturedStudentSelect = select;
+        return {
+          sort: () => Promise.resolve([{ _id: reviewId1, rating: 5, student: { _id: studentId1, name: "Alice", profileImage: "" } }]),
+        };
+      },
+    });
+
+    const req16 = { params: { bookId: bookId1.toString() }, user: { _id: studentId2, role: "student" } };
+    const res16 = createMockResponse();
+    await getBookReviews(req16, res16);
+    assert(res16.statusCode === 200, `getBookReviews returns 200 OK (got ${res16.statusCode})`);
+    assert(
+      typeof capturedStudentSelect === "string" && !capturedStudentSelect.includes("email"),
+      `Student populate projection excludes email (got "${capturedStudentSelect}")`
+    );
+    assert(
+      capturedStudentSelect.includes("name") && capturedStudentSelect.includes("profileImage"),
+      `Student populate projection includes name and profileImage`
+    );
+
   } finally {
     // Restore original methods
     Book.findById = originalBookFindById;

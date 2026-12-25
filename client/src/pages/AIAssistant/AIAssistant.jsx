@@ -51,7 +51,7 @@ function AIAssistant() {
   const [isThinking, setIsThinking] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [lastFailedMessage, setLastFailedMessage] = useState(null);
-  const [aiStatus, setAiStatus] = useState({ configured: true, status: "ready" });
+  const [aiStatus, setAiStatus] = useState({ configured: null, status: "checking" });
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -82,31 +82,43 @@ function AIAssistant() {
     }
   }, [messages, isThinking]);
 
-  // Handle sending a message
-  const handleSendMessage = async (textToSend) => {
+  // Handle sending a message (supports retrying a failed message without duplicating bubbles/history)
+  const handleSendMessage = async (textToSend, options = {}) => {
+    const { isRetry = false } = options;
     const query = (textToSend || inputValue).trim();
     if (!query || isThinking) return;
 
     setErrorMessage("");
     setLastFailedMessage(null);
 
-    const userMessage = {
-      id: `user-${Date.now()}`,
-      role: "user",
-      content: query,
-      timestamp: new Date(),
-    };
+    let updatedMessages = messages;
+    let historySource = messages;
 
-    // Update conversation with user message
-    const updatedMessages = [...messages, userMessage];
-    setMessages(updatedMessages);
-    setInputValue("");
+    if (!isRetry) {
+      const userMessage = {
+        id: `user-${Date.now()}`,
+        role: "user",
+        content: query,
+        timestamp: new Date(),
+      };
+      updatedMessages = [...messages, userMessage];
+      setMessages(updatedMessages);
+      setInputValue("");
+      historySource = messages;
+    } else {
+      // Exclude the last failed user message from history so it isn't sent twice
+      const lastMsg = messages[messages.length - 1];
+      if (lastMsg?.role === "user" && lastMsg.content === query) {
+        historySource = messages.slice(0, -1);
+      }
+    }
+
     setIsThinking(true);
 
-    // Prepare history: limit to last 6 messages and map to { role, content }
-    const historyPayload = updatedMessages
+    // Prepare history: limit to last 6 prior non-welcome messages and map to { role, content }
+    const historyPayload = historySource
       .slice(-6)
-      .filter((m) => m.id !== "welcome" && m.id !== userMessage.id)
+      .filter((m) => m.id !== "welcome")
       .map((m) => ({
         role: m.role,
         content: m.content,
@@ -154,7 +166,7 @@ function AIAssistant() {
 
   const handleRetry = () => {
     if (lastFailedMessage) {
-      handleSendMessage(lastFailedMessage);
+      handleSendMessage(lastFailedMessage, { isRetry: true });
     }
   };
 
@@ -178,16 +190,40 @@ function AIAssistant() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+            {(() => {
+              const statusMeta =
                 aiStatus.status === "ready"
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  : "bg-amber-50 text-amber-700 border border-amber-200"
-              }`}
-            >
-              <Sparkles size={13} className={aiStatus.status === "ready" ? "text-emerald-600" : "text-amber-600"} />
-              {aiStatus.status === "ready" ? "Gemini Ready" : "AI Connecting"}
-            </span>
+                  ? {
+                      badge: "bg-emerald-50 text-emerald-700 border border-emerald-200",
+                      icon: "text-emerald-600",
+                      label: "Gemini Ready",
+                    }
+                  : aiStatus.status === "unconfigured"
+                  ? {
+                      badge: "bg-amber-50 text-amber-800 border border-amber-200",
+                      icon: "text-amber-600",
+                      label: "AI Unconfigured",
+                    }
+                  : aiStatus.status === "checking"
+                  ? {
+                      badge: "bg-gray-50 text-gray-600 border border-gray-200",
+                      icon: "text-gray-500",
+                      label: "Checking AI Status",
+                    }
+                  : {
+                      badge: "bg-red-50 text-red-700 border border-red-200",
+                      icon: "text-red-600",
+                      label: "AI Unavailable",
+                    };
+              return (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${statusMeta.badge}`}
+                >
+                  <Sparkles size={13} className={statusMeta.icon} />
+                  {statusMeta.label}
+                </span>
+              );
+            })()}
           </div>
         </div>
 

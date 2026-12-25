@@ -37,8 +37,8 @@ function Recommendations() {
     let isMounted = true;
     getLibraries()
       .then((res) => {
-        if (isMounted && res?.data) {
-          setLibraries(res.data);
+        if (isMounted && Array.isArray(res?.libraries)) {
+          setLibraries(res.libraries);
         }
       })
       .catch((err) => {

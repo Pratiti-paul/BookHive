@@ -4,6 +4,26 @@ import Seat from "../models/Seat.js";
 import createNotification from "../utils/createNotification.js";
 
 const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const dateOnlyRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Formats a Date into local YYYY-MM-DD (avoids UTC day-shift in non-UTC timezones such as IST).
+ */
+const getLocalDateString = (date = new Date()) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+/**
+ * Formats a Date into local HH:mm 24-hour string.
+ */
+const getLocalTimeString = (date = new Date()) => {
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+};
 
 /**
  * Checks whether two time intervals overlap.
@@ -17,9 +37,13 @@ export const isTimeOverlap = (startA, endA, startB, endB) => {
 
 /**
  * Normalizes a date into a YYYY-MM-DD string for safe date matching.
+ * Preserves bare YYYY-MM-DD strings without UTC shifting.
  */
 const normalizeDateString = (dateInput) => {
   if (!dateInput) return null;
+  if (typeof dateInput === "string" && dateOnlyRegex.test(dateInput.trim())) {
+    return dateInput.trim();
+  }
   const d = new Date(dateInput);
   if (isNaN(d.getTime())) return null;
   return d.toISOString().split("T")[0];
@@ -111,15 +135,24 @@ export const bookSeat = async (req, res) => {
       });
     }
 
-    // Prevent booking dates in the past (comparing calendar days)
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const checkDate = new Date(bookingDate);
-    checkDate.setHours(0, 0, 0, 0);
-    if (checkDate < today) {
+    const reqDateStr = normalizeDateString(date);
+    const now = new Date();
+    const todayLocalStr = getLocalDateString(now);
+    const currentLocalTimeStr = getLocalTimeString(now);
+
+    // Prevent booking dates in the past (local calendar day comparison)
+    if (reqDateStr < todayLocalStr) {
       return res.status(400).json({
         success: false,
         message: "Cannot book a seat for a past date.",
+      });
+    }
+
+    // Prevent booking time slots that have already started on today's date
+    if (reqDateStr === todayLocalStr && startTime <= currentLocalTimeStr) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot book a time slot that has already started.",
       });
     }
 
@@ -137,8 +170,6 @@ export const bookSeat = async (req, res) => {
         message: "This library is currently inactive.",
       });
     }
-
-    const reqDateStr = normalizeDateString(date);
 
     // =========================================================================
     // CASE 1: Individual Seat Reservation (seatId provided)
@@ -247,6 +278,41 @@ export const bookSeat = async (req, res) => {
         }
       }
 
+      // Post-insert student double-booking verification (same student, overlapping slot concurrently)
+      const concurrentStudentBookings = await SeatBooking.find({
+        student: req.user._id,
+        status: { $in: ["Booked", "booked"] },
+      });
+
+      const studentConflicts = concurrentStudentBookings.filter((b) => {
+        const status = b.status ? b.status.toLowerCase() : "";
+        if (status !== "booked") return false;
+        const bDateStr = normalizeDateString(b.date);
+        if (bDateStr !== reqDateStr) return false;
+        return isTimeOverlap(b.startTime, b.endTime, startTime, endTime);
+      });
+
+      if (studentConflicts.length > 1) {
+        studentConflicts.sort((a, b) => {
+          const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          if (tA !== tB) return tA - tB;
+          return a._id.toString().localeCompare(b._id.toString());
+        });
+
+        if (studentConflicts[0]._id.toString() !== booking._id.toString()) {
+          if (typeof SeatBooking.findByIdAndDelete === "function") {
+            await SeatBooking.findByIdAndDelete(booking._id);
+          } else if (typeof booking.deleteOne === "function") {
+            await booking.deleteOne();
+          }
+          return res.status(400).json({
+            success: false,
+            message: "You already have an active seat reservation during this time interval.",
+          });
+        }
+      }
+
       // Notifications in safe try-catch
       try {
         await createNotification({
@@ -280,33 +346,33 @@ export const bookSeat = async (req, res) => {
     }
 
     // =========================================================================
-    // CASE 2: Legacy Slot Booking (seatId omitted)
+    // CASE 2: Legacy Slot Booking (seatId omitted) — overlap-aware
     // =========================================================================
-    const existingBooking = await SeatBooking.findOne({
-      student: req.user._id,
+    const activeLibraryBookings = await SeatBooking.find({
       library: libraryId,
-      date,
-      startTime,
-      endTime,
       status: { $in: ["Booked", "booked"] },
     });
 
-    if (existingBooking) {
+    const overlappingLibraryBookings = activeLibraryBookings.filter((b) => {
+      const status = b.status ? b.status.toLowerCase() : "";
+      if (status !== "booked") return false;
+      const bDateStr = normalizeDateString(b.date);
+      if (bDateStr !== reqDateStr) return false;
+      return isTimeOverlap(b.startTime, b.endTime, startTime, endTime);
+    });
+
+    const studentHasLegacyOverlap = overlappingLibraryBookings.some(
+      (b) => b.student && b.student.toString() === req.user._id.toString()
+    );
+
+    if (studentHasLegacyOverlap) {
       return res.status(400).json({
         success: false,
-        message: "You have already booked this time slot.",
+        message: "You already have an active seat reservation overlapping this time slot.",
       });
     }
 
-    const bookedSeats = await SeatBooking.countDocuments({
-      library: libraryId,
-      date,
-      startTime,
-      endTime,
-      status: { $in: ["Booked", "booked"] },
-    });
-
-    if (bookedSeats >= library.seatCount) {
+    if (overlappingLibraryBookings.length >= library.seatCount) {
       return res.status(400).json({
         success: false,
         message: "No seats available for the selected time slot.",

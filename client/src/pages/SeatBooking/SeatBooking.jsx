@@ -47,6 +47,19 @@ function getSeatTypeMeta(type) {
   return SEAT_TYPES.find((t) => t.value === normalized) || SEAT_TYPES[0];
 }
 
+function getLocalDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getLocalTimeString(date = new Date()) {
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
 function formatDateDisplay(dateInput) {
   if (!dateInput) return "";
   try {
@@ -72,8 +85,8 @@ export default function SeatBooking() {
   const [libraries, setLibraries] = useState([]);
   const [selectedLibraryId, setSelectedLibraryId] = useState("");
   const [bookingDate, setBookingDate] = useState(() => {
-    // Default to today in YYYY-MM-DD
-    return new Date().toISOString().split("T")[0];
+    // Default to today in local calendar YYYY-MM-DD (avoids UTC shift in IST)
+    return getLocalDateString();
   });
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("12:00");
@@ -98,7 +111,12 @@ export default function SeatBooking() {
   const [isCancelling, setIsCancelling] = useState(false);
   const cancelDialogRef = useRef(null);
 
-  const todayStr = useMemo(() => new Date().toISOString().split("T")[0], []);
+  const todayStr = useMemo(() => getLocalDateString(), []);
+
+  const isPastSlotToday = useMemo(() => {
+    if (bookingDate !== todayStr) return false;
+    return startTime <= getLocalTimeString();
+  }, [bookingDate, todayStr, startTime]);
 
   // 1. Fetch available libraries on mount
   useEffect(() => {
@@ -129,6 +147,18 @@ export default function SeatBooking() {
 
     if (startTime >= endTime) {
       setAvailabilityError("Start time must be strictly earlier than end time.");
+      setAvailabilityData(null);
+      return;
+    }
+
+    if (bookingDate < getLocalDateString()) {
+      setAvailabilityError("Cannot book a seat for a past date.");
+      setAvailabilityData(null);
+      return;
+    }
+
+    if (bookingDate === getLocalDateString() && startTime <= getLocalTimeString()) {
+      setAvailabilityError("Selected start time has already passed today. Please choose a later time slot.");
       setAvailabilityData(null);
       return;
     }
@@ -247,6 +277,10 @@ export default function SeatBooking() {
   const handleOpenConfirmModal = () => {
     if (!selectedSeat) {
       toast.error("Please select an available seat from the grid first.");
+      return;
+    }
+    if (isPastSlotToday) {
+      toast.error("Cannot book a time slot that has already started.");
       return;
     }
     confirmDialogRef.current?.showModal();

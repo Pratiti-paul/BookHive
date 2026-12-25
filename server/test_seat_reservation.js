@@ -235,8 +235,17 @@ async function runTests() {
   try {
     setupStandardMocks();
 
-    const futureDate1 = "2026-12-10";
-    const futureDate2 = "2026-12-11";
+    const getLocalDateString = (daysAhead = 0) => {
+      const d = new Date();
+      d.setDate(d.getDate() + daysAhead);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+
+    const futureDate1 = getLocalDateString(7);
+    const futureDate2 = getLocalDateString(8);
 
     // -------------------------------------------------------------
     // SCENARIO 1: Student reserves an available seat successfully
@@ -648,6 +657,68 @@ async function runTests() {
     const res16 = createMockResponse();
     await bookSeat(req16, res16);
     assert(res16.statusCode === 201, `Legacy bookSeat returns 201 Created (got ${res16.statusCode})`);
+
+    // -------------------------------------------------------------
+    // SCENARIO 17: Past time slot on today's date is rejected (400)
+    // -------------------------------------------------------------
+    console.log("\nScenario 17: Past time slot on today's date is rejected (400 Bad Request)");
+    setupStandardMocks();
+    const nowLocal = new Date();
+    if (nowLocal.getHours() >= 1) {
+      const todayLocal = getLocalDateString(0);
+      const req17 = {
+        user: { _id: student1, role: "student" },
+        body: {
+          libraryId: libA.toString(),
+          seatId: seatIdA1.toString(),
+          date: todayLocal,
+          startTime: "00:00",
+          endTime: "00:30",
+        },
+      };
+      const res17 = createMockResponse();
+      await bookSeat(req17, res17);
+      assert(res17.statusCode === 400, `Past slot today rejected with 400 (got ${res17.statusCode})`);
+      assert(
+        res17.body?.message?.includes("already started"),
+        `Message explains time slot has already started: "${res17.body?.message}"`
+      );
+    } else {
+      console.log("  ℹ️ Skipped: current local time is before 01:00 so no earlier 30-min slot exists today.");
+    }
+
+    // -------------------------------------------------------------
+    // SCENARIO 18: Legacy booking overlap check (non-exact overlap)
+    // -------------------------------------------------------------
+    console.log("\nScenario 18: Legacy booking rejects overlapping interval for same student");
+    setupStandardMocks();
+    mockBookings.push({
+      _id: new mongoose.Types.ObjectId(),
+      student: student1,
+      library: libA,
+      seat: null,
+      date: new Date(futureDate1),
+      startTime: "10:00",
+      endTime: "12:00",
+      status: "booked", // lowercase status compatibility
+    });
+
+    const req18 = {
+      user: { _id: student1, role: "student" },
+      body: {
+        libraryId: libA.toString(),
+        date: futureDate1,
+        startTime: "11:00", // overlaps 10:00-12:00 without matching exact boundaries
+        endTime: "13:00",
+      },
+    };
+    const res18 = createMockResponse();
+    await bookSeat(req18, res18);
+    assert(res18.statusCode === 400, `Overlapping legacy slot rejected with 400 (got ${res18.statusCode})`);
+    assert(
+      res18.body?.message?.includes("overlapping"),
+      `Message cites overlap: "${res18.body?.message}"`
+    );
     assert(res16.body?.booking?.status === "Booked", "Legacy booking status is Booked");
     assert(!res16.body?.booking?.seat, "Legacy booking seat is null/undefined");
 
