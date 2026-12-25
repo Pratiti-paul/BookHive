@@ -99,13 +99,51 @@ export async function getMySeatBookings(params = {}) {
 }
 
 /**
- * Student cancels their own seat booking.
+ * Student cancels their own seat booking (assigned librarian or admin can also cancel).
  * PATCH /api/seat-bookings/:id/cancel
  *
  * @param {string} bookingId
  */
 export async function cancelSeatBooking(bookingId) {
   const response = await api.patch(`/seat-bookings/${bookingId}/cancel`);
+  return response.data;
+}
+
+// =========================================================================
+// Librarian & Admin Seat Booking Management APIs
+// =========================================================================
+
+/**
+ * Librarian retrieves bookings for their assigned library.
+ * GET /api/seat-bookings/library
+ *
+ * @param {Object} [params] - Optional query filters: { status, seatId }
+ */
+export async function getLibrarySeatBookings(params = {}) {
+  const response = await api.get("/seat-bookings/library", { params });
+  return response.data;
+}
+
+/**
+ * Admin retrieves bookings across libraries with filters and pagination.
+ * GET /api/seat-bookings
+ *
+ * @param {Object} [params] - Optional { library, status, date, page, limit }
+ */
+export async function getAllSeatBookings(params = {}) {
+  const response = await api.get("/seat-bookings", { params });
+  return response.data;
+}
+
+/**
+ * Assigned librarian or admin marks a seat booking as completed.
+ * (Note: backend /check-in is an alias to /complete.)
+ * PATCH /api/seat-bookings/:id/complete
+ *
+ * @param {string} bookingId
+ */
+export async function completeSeatBooking(bookingId) {
+  const response = await api.patch(`/seat-bookings/${bookingId}/complete`);
   return response.data;
 }
 
@@ -119,4 +157,7 @@ export default {
   bookSeat,
   getMySeatBookings,
   cancelSeatBooking,
+  getLibrarySeatBookings,
+  getAllSeatBookings,
+  completeSeatBooking,
 };
