@@ -13,6 +13,7 @@ import {
   getMyBorrowedBooks,
   getAllBorrowRecords,
   getOverdueBooks,
+  searchStudentsForIssue,
 } from "../controllers/borrowController.js";
 import { protect, authorize } from "../middleware/authMiddleware.js";
 
@@ -116,6 +117,14 @@ router.get(
   protect,
   authorize("admin", "librarian"),
   getOverdueBooks
+);
+
+// Search students for walk-in book issuance
+router.get(
+  "/students",
+  protect,
+  authorize("librarian", "admin"),
+  searchStudentsForIssue
 );
 
 // Direct book issue (walk-in checkout)

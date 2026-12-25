@@ -57,4 +57,40 @@ export async function rejectRenewalRequest(borrowId, reason) {
   return response.data;
 }
 
+// Librarian / Admin: Get all borrow records (scoped by backend to librarian's library; optional library filter for admin)
+export async function getAllBorrowRecords(params = {}) {
+  const response = await api.get("/borrow", { params });
+  return response.data;
+}
+
+// Librarian / Admin: Get overdue borrow records
+export async function getOverdueBooks(params = {}) {
+  const response = await api.get("/borrow/overdue", { params });
+  return response.data;
+}
+
+// Librarian / Admin: Return a borrowed book
+export async function returnBook(borrowId) {
+  const response = await api.put(`/borrow/${borrowId}/return`);
+  return response.data;
+}
+
+// Librarian / Admin: Direct manual renewal of a loan
+export async function renewBook(borrowId) {
+  const response = await api.put(`/borrow/${borrowId}/renew`);
+  return response.data;
+}
+
+// Librarian / Admin: Walk-in direct book issuance
+export async function issueBook(payload) {
+  const response = await api.post("/borrow", payload);
+  return response.data;
+}
+
+// Librarian / Admin: Search students for walk-in book issuance
+export async function searchStudentsForIssue(params = {}) {
+  const response = await api.get("/borrow/students", { params });
+  return response.data;
+}
+
 export default api;

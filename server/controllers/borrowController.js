@@ -1069,6 +1069,56 @@ export const getOverdueBooks = async (req, res) => {
   }
 };
 
+// Helper to escape user input before constructing MongoDB regex queries
+const escapeRegex = (str = "") => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// @desc    Search students for walk-in book issuance
+// @route   GET /api/borrow/students?search=...
+// @access  Private (Librarian/Admin)
+export const searchStudentsForIssue = async (req, res) => {
+  try {
+    if (req.user.role === "librarian") {
+      if (!req.user.library) {
+        return res.status(403).json({
+          success: false,
+          message: "No library assigned to this librarian.",
+        });
+      }
+    } else if (req.user.role !== "admin") {
+      return res.status(403).json({
+        success: false,
+        message: "You don't have permission to search students.",
+      });
+    }
+
+    const rawSearch = typeof req.query.search === "string" ? req.query.search.trim() : "";
+    const safeLimit = Math.min(Math.max(Number(req.query.limit) || 15, 1), 30);
+
+    const query = { role: "student" };
+    if (rawSearch) {
+      const regex = { $regex: escapeRegex(rawSearch), $options: "i" };
+      query.$or = [{ name: regex }, { email: regex }];
+    }
+
+    const students = await User.find(query)
+      .select("name email profileImage")
+      .sort({ name: 1 })
+      .limit(safeLimit);
+
+    return res.status(200).json({
+      success: true,
+      count: students.length,
+      students,
+    });
+  } catch (error) {
+    console.error("searchStudentsForIssue error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Server Error",
+    });
+  }
+};
+
 // @desc    Direct Issue a Book by Librarian (walk-in checkout)
 // @route   POST /api/borrow
 // @access  Private (Admin/Librarian)

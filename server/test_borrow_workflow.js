@@ -15,6 +15,7 @@ import {
   returnBook,
   getMyBorrowedBooks,
   issueBook,
+  searchStudentsForIssue,
 } from "./controllers/borrowController.js";
 
 function createMockResponse() {
@@ -64,6 +65,7 @@ async function runTests() {
   const originalBorrowFindOneAndUpdate = Borrow.findOneAndUpdate;
   const originalBookUpdateOne = Book.updateOne;
   const originalUserFindById = User.findById;
+  const originalUserFind = User.find;
   const originalLibraryFindById = Library.findById;
   const originalNotificationCreate = Notification.create;
 
@@ -678,6 +680,50 @@ async function runTests() {
     assert(res14Issue.statusCode === 400, `issueBook blocked for overdue loan (got ${res14Issue.statusCode})`);
     assert(capturedDupQueryIssue?.status?.$in?.includes("overdue"), `issueBook query checks overdue status`);
 
+    // -------------------------------------------------------------
+    // SCENARIO 15: Scoped student search for walk-in book issuance
+    // -------------------------------------------------------------
+    console.log("\nScenario 15: searchStudentsForIssue enforces RBAC, library assignment, and safe fields");
+    let capturedStudentQuery = null;
+    let capturedStudentSelect = null;
+    User.find = (q) => {
+      capturedStudentQuery = q;
+      return {
+        select: (sel) => {
+          capturedStudentSelect = sel;
+          return {
+            sort: () => ({
+              limit: () => Promise.resolve([{ _id: studentId1, name: "Alice Reader", email: "alice@example.com", profileImage: "" }]),
+            }),
+          };
+        },
+      };
+    };
+
+    // Student rejected
+    const res15Student = createMockResponse();
+    await searchStudentsForIssue({ user: { _id: studentId1, role: "student" }, query: { search: "alice" } }, res15Student);
+    assert(res15Student.statusCode === 403, `Student cannot search students (got ${res15Student.statusCode})`);
+
+    // Unassigned librarian rejected
+    const res15Unassigned = createMockResponse();
+    await searchStudentsForIssue({ user: { _id: new mongoose.Types.ObjectId(), role: "librarian", library: null }, query: {} }, res15Unassigned);
+    assert(res15Unassigned.statusCode === 403, `Unassigned librarian cannot search students (got ${res15Unassigned.statusCode})`);
+
+    // Assigned librarian searches safely with regex special chars escaped
+    const res15Lib = createMockResponse();
+    await searchStudentsForIssue({ user: { _id: new mongoose.Types.ObjectId(), role: "librarian", library: libA }, query: { search: "alice+test" } }, res15Lib);
+    assert(res15Lib.statusCode === 200, `Assigned librarian search returns 200 OK (got ${res15Lib.statusCode})`);
+    assert(capturedStudentQuery?.role === "student", `Query strictly filters role: "student"`);
+    assert(capturedStudentQuery?.$or?.[0]?.name?.$regex === "alice\\+test", `Regex special characters are escaped`);
+    assert(capturedStudentSelect === "name email profileImage", `Projection excludes password and sensitive fields`);
+    assert(res15Lib.body?.students?.length === 1, `Returns matching student list`);
+
+    // Admin can search globally
+    const res15Admin = createMockResponse();
+    await searchStudentsForIssue({ user: { _id: new mongoose.Types.ObjectId(), role: "admin" }, query: {} }, res15Admin);
+    assert(res15Admin.statusCode === 200, `Admin search returns 200 OK (got ${res15Admin.statusCode})`);
+
   } finally {
     // Restore original methods
     Book.findById = originalBookFindById;
@@ -690,6 +736,7 @@ async function runTests() {
     Borrow.findOneAndUpdate = originalBorrowFindOneAndUpdate;
     Library.findById = originalLibraryFindById;
     User.findById = originalUserFindById;
+    User.find = originalUserFind;
     Notification.create = originalNotificationCreate;
   }
 
